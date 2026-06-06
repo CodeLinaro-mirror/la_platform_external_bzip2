@@ -46,8 +46,8 @@ license {
     ],
 }
 
-cc_library_static {
-    name: "libbz",
+cc_defaults {
+    name: "libbz_defaults",
     host_supported: true,
     vendor_available: true,
     recovery_available: true,
@@ -58,7 +58,6 @@ cc_library_static {
         "//external/puffin:__subpackages__",
         "//external/python/cpython3:__subpackages__",
         "//system/update_engine:__subpackages__",
-        "//system/core/fs_mgr/libsnapshot:__subpackages__",
         "//vendor:__subpackages__",
     ],
     arch: {
@@ -68,13 +67,66 @@ cc_library_static {
             instruction_set: "arm",
         },
     },
+    export_include_dirs: ["."],
+    stl: "none",
+}
+
+cc_library_static {
+    name: "libbz",
+    defaults: ["libbz_defaults"],
+    cflags: select(release_flag("RELEASE_USE_RUST_BZIP2"), {
+        true: [],
+        default: [
+            "-O3",
+            "-DUSE_MMAP",
+            "-Werror",
+            "-Wno-unused-parameter",
+        ],
+    }),
+    srcs: select(release_flag("RELEASE_USE_RUST_BZIP2"), {
+        true: [],
+        default: [
+            "blocksort.c",
+            "bzlib.c",
+            "compress.c",
+            "crctable.c",
+            "decompress.c",
+            "huffman.c",
+            "randtable.c",
+        ],
+    }),
+    whole_static_libs: select(release_flag("RELEASE_USE_RUST_BZIP2"), {
+        true: ["liblibbz2_rs_sys_static"],
+        default: [],
+    }),
+}
+
+cc_library_static {
+    // This module is intended for use by legacy Android.mk
+    // modules where Rust support is limited.
+    name: "libbz_cc",
+    defaults: ["libbz_defaults"],
     cflags: [
         "-O3",
         "-DUSE_MMAP",
         "-Werror",
         "-Wno-unused-parameter",
     ],
-    export_include_dirs: ["."],
+
+    // Prevents collision with Rust bzip2 when the flag is enabled
+    enabled: select(release_flag("RELEASE_USE_RUST_BZIP2"), {
+        true: true,
+        default: false,
+    }),
+
+    // Because we're setting enabled above, this overrides the default
+    // behavior of Soong to not build the Windows target.
+    target: {
+        windows: {
+            enabled: false,
+        },
+    },
+
     srcs: [
         "blocksort.c",
         "bzlib.c",
@@ -84,23 +136,43 @@ cc_library_static {
         "huffman.c",
         "randtable.c",
     ],
-    sdk_version: "9",
-    stl: "none",
 }
 
 cc_binary {
-    name: "bzip2",
+    name: "bzip2_c",
+    stem: "bzip2",
     host_supported: true,
-
+    target: {
+        windows: {
+            enabled: false,
+        },
+    },
     cflags: [
         "-Werror",
         "-Wno-unused-parameter",
     ],
     static_libs: ["libbz"],
     srcs: ["bzip2.c"],
+
+    // Prevents collision with Rust bzip2 when the flag is enabled
+    enabled: select(release_flag("RELEASE_USE_RUST_BZIP2_CLI"), {
+        true: false,
+        default: true,
+    }),
+
     stl: "none",
     symlinks: [
         "bunzip2",
         "bzcat",
     ],
+}
+
+// This binary is defined in the bzip2-cli Rust crate, so we don't need it defined here.
+// The select below can just select the bzip2-rs crate when the flag is enabled.
+phony {
+    name: "bzip2",
+    required: select(release_flag("RELEASE_USE_RUST_BZIP2_CLI"), {
+        true: ["bzip2_rs"],
+        default: ["bzip2_c"],
+    }),
 }
